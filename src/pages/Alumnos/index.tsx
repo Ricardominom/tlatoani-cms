@@ -1,31 +1,59 @@
-import { useState, useEffect } from "react";
-import { MdDownload, MdEdit, MdAdd, MdSearch, MdDelete } from "react-icons/md";
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  MdDownload,
+  MdEdit,
+  MdAdd,
+  MdSearch,
+  MdDelete,
+  MdPhone,
+  MdLocalHospital,
+} from "react-icons/md";
 import {
   AnimalAvatar,
   AnimalPillLight,
   AnimalIcon,
-  getGrupo
+  getGrupo,
 } from "../../components/ui/AnimalKit";
 import styles from "./Alumnos.module.css";
-import type { ApiStudent } from "./types";
-import type { ApiGroup } from "../Grupos/types";
+import type {
+  Alumno,
+  AlumnosPaginados,
+  EmergencyContact,
+  DoctorInformation,
+  Colegiatura,
+} from "../../types";
 import { getAlumnos, eliminarAlumno } from "../../services/alumnosService";
 import { getGrupos } from "../../services/gruposService";
 import ModalAlumno from "./ModalAlumno";
+import ModalPadres from "./ModalPadres";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
-import { ASISTENCIA, AREAS, AUTORIZADOS, BITACORAS } from "./alumnos.mock";
+import { ASISTENCIA, AREAS, BITACORAS } from "./alumnos.mock";
+import ModalContactoEmergencia from "./ModalContactoEmergencia";
+import {
+  getEmergencyContacts,
+  eliminarEmergencyContact,
+} from "../../services/emergencyContactsService";
+import { toast } from "react-toastify";
+import ModalDoctor from "./ModalDoctor";
+import {
+  getDoctors,
+  eliminarDoctor,
+} from "../../services/doctorInformationService";
+import { getFamilyMembers } from "../../services/familyMembersService";
+import { getColegiaturasPorAlumno } from "../../services/colegiaturasService";
 
 const ASIST_CLASS: Record<string, string> = {
   vac: styles.dVac,
   pres: styles.dPres,
   aus: styles.dAus,
   tard: styles.dTard,
-  hoy: styles.dHoy
+  hoy: styles.dHoy,
 };
 
 function calcularEdad(birthDate: string): string {
   const hoy = new Date();
-  const nac = new Date(birthDate + "T00:00:00");
+  const nac = new Date(birthDate);
   let años = hoy.getFullYear() - nac.getFullYear();
   const m = hoy.getMonth() - nac.getMonth();
   if (m < 0 || (m === 0 && hoy.getDate() < nac.getDate())) años--;
@@ -33,52 +61,177 @@ function calcularEdad(birthDate: string): string {
 }
 
 function formatFecha(dateStr: string): string {
-  const fecha = new Date(dateStr + "T00:00:00");
+  const fecha = new Date(dateStr);
   return fecha.toLocaleDateString("es-MX", {
     day: "numeric",
     month: "short",
-    year: "numeric"
+    year: "numeric",
   });
 }
 
-let _cacheAlumnos: ApiStudent[] = [];
-let _cacheGruposAlumnos: ApiGroup[] = [];
+function formatPeriodo(period: string): string {
+  const [year, month] = period.split("-");
+  return new Date(Number(year), Number(month) - 1, 1).toLocaleDateString(
+    "es-MX",
+    {
+      month: "short",
+      year: "numeric",
+    },
+  );
+}
 
 export default function Alumnos() {
-  const [alumnos, setAlumnos] = useState<ApiStudent[]>(_cacheAlumnos);
-  const [grupos, setGrupos] = useState<ApiGroup[]>(_cacheGruposAlumnos);
-  const [cargando, setCargando] = useState(_cacheAlumnos.length === 0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  // Estado de UI
   const [selectedUuid, setSelectedUuid] = useState<string | null>(null);
   const [filtroGrupo, setFiltroGrupo] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [modalAlumnoOpen, setModalAlumnoOpen] = useState(false);
-  const [alumnoEditando, setAlumnoEditando] = useState<ApiStudent | null>(null);
+  const [alumnoEditando, setAlumnoEditando] = useState<Alumno | null>(null);
   const [confirmEliminarOpen, setConfirmEliminarOpen] = useState(false);
   const [errorEliminar, setErrorEliminar] = useState<string | null>(null);
+  const [modalContactoOpen, setModalContactoOpen] = useState(false);
+  const [contactoEditando, setContactoEditando] =
+    useState<EmergencyContact | null>(null);
+  const [confirmContactoOpen, setConfirmContactoOpen] = useState(false);
+  const [contactoAEliminar, setContactoAEliminar] =
+    useState<EmergencyContact | null>(null);
+  const [modalDoctorOpen, setModalDoctorOpen] = useState(false);
+  const [doctorEditando, setDoctorEditando] =
+    useState<DoctorInformation | null>(null);
+  const [confirmDoctorOpen, setConfirmDoctorOpen] = useState(false);
+  const [modalPadresOpen, setModalPadresOpen] = useState(false);
+  const [doctorAEliminar, setDoctorAEliminar] =
+    useState<DoctorInformation | null>(null);
 
-  useEffect(() => {
-    Promise.all([
+  // Queries
+  const {
+    data: alumnosRes,
+    isLoading: cargandoAlumnos,
+    error: alumnosError,
+  } = useQuery({
+    queryKey: ["alumnos"],
+    queryFn: () =>
       getAlumnos({
+        include: "group",
         order_by: "last_name",
         order_direction: "asc",
-        per_page: 100
+        per_page: 100,
       }),
-      getGrupos({ active: true, per_page: 50 })
-    ])
-      .then(([alumnosRes, gruposRes]) => {
-        _cacheAlumnos = alumnosRes.data;
-        _cacheGruposAlumnos = gruposRes.data;
-        setAlumnos(alumnosRes.data);
-        setGrupos(gruposRes.data);
-        if (alumnosRes.data.length > 0) setSelectedUuid(alumnosRes.data[0].id);
-      })
-      .catch((err) => setErrorMsg(err.message))
-      .finally(() => setCargando(false));
-  }, []);
+  });
 
+  // Mismo queryKey que Grupos — usa el caché compartido si el usuario ya visitó esa página
+  const { data: gruposRes } = useQuery({
+    queryKey: ["grupos"],
+    queryFn: () => getGrupos({ active: true, per_page: 50 }),
+  });
+
+  const alumnos = alumnosRes?.data ?? [];
+  const grupos = gruposRes?.data ?? [];
+  const activeUuid = selectedUuid ?? alumnos[0]?.id ?? null;
+  const errorMsg = alumnosError instanceof Error ? alumnosError.message : null;
+
+  const { data: contactosEmergencia = [] } = useQuery({
+    queryKey: ["emergency-contacts", activeUuid],
+    queryFn: () => getEmergencyContacts(activeUuid!),
+    enabled: !!activeUuid,
+  });
+
+  const { data: doctores = [] } = useQuery({
+    queryKey: ["doctor-informations", activeUuid],
+    queryFn: () => getDoctors(activeUuid!),
+    enabled: !!activeUuid,
+  });
+
+  const { data: familyMembers = [] } = useQuery({
+    queryKey: ["family-members", activeUuid],
+    queryFn: () => getFamilyMembers(activeUuid!),
+    enabled: !!activeUuid,
+  });
+
+  const { data: colegiaturasPorAlumnoRes } = useQuery({
+    queryKey: ["colegiaturas-alumno", activeUuid],
+    queryFn: () =>
+      getColegiaturasPorAlumno(activeUuid!, {
+        per_page: 6,
+        order_by: "period",
+        order_direction: "desc",
+      }),
+    enabled: !!activeUuid,
+  });
+  const colegiaturas: Colegiatura[] = colegiaturasPorAlumnoRes?.data ?? [];
+
+  // Mutation: eliminar alumno con optimistic update
+  const eliminarMutation = useMutation({
+    mutationFn: (uuid: string) => eliminarAlumno(uuid),
+    onMutate: async (uuid) => {
+      await queryClient.cancelQueries({ queryKey: ["alumnos"] });
+      const prevData = queryClient.getQueryData(["alumnos"]);
+      queryClient.setQueryData<AlumnosPaginados>(["alumnos"], (old) =>
+        old ? { ...old, data: old.data.filter((a) => a.id !== uuid) } : old,
+      );
+      setSelectedUuid(null);
+      setConfirmEliminarOpen(false);
+      return { prevData, uuid };
+    },
+    onError: (err, uuid, context) => {
+      queryClient.setQueryData(["alumnos"], context?.prevData);
+      setSelectedUuid(uuid);
+      setErrorEliminar(
+        err instanceof Error ? err.message : "No se pudo eliminar el alumno.",
+      );
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["alumnos"] });
+    },
+  });
+
+  const eliminarContactoMutation = useMutation({
+    mutationFn: ({ contactUuid }: { contactUuid: string }) =>
+      eliminarEmergencyContact(activeUuid!, contactUuid),
+    onSuccess: () => {
+      toast.success("Contacto eliminado");
+      queryClient.invalidateQueries({
+        queryKey: ["emergency-contacts", activeUuid],
+      });
+      setConfirmContactoOpen(false);
+      setContactoAEliminar(null);
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo eliminar el contacto.",
+      );
+    },
+  });
+
+  const eliminarDoctorMutation = useMutation({
+    mutationFn: ({ doctorUuid }: { doctorUuid: string }) =>
+      eliminarDoctor(activeUuid!, doctorUuid),
+    onSuccess: () => {
+      toast.success("Médico eliminado");
+      queryClient.invalidateQueries({
+        queryKey: ["doctor-informations", activeUuid],
+      });
+      setConfirmDoctorOpen(false);
+      setDoctorAEliminar(null);
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo eliminar el médico.",
+      );
+    },
+  });
+
+  // Guardar alumno (crear o editar)
+  function handleAlumnoGuardado(alumnoGuardado: Alumno) {
+    setModalAlumnoOpen(false);
+    setSelectedUuid(alumnoGuardado.id);
+  }
+
+  // Derivados
   const gruposConAlumnos = grupos.filter((g) =>
-    alumnos.some((a) => a.group?.id === g.id)
+    alumnos.some((a) => a.group?.id === g.id),
   );
 
   const alumnosFiltrados = alumnos.filter((a) => {
@@ -91,44 +244,9 @@ export default function Alumnos() {
     return matchBusqueda && matchGrupo;
   });
 
-  const alumnoSel = alumnos.find((a) => a.id === selectedUuid) ?? null;
-  const gc = alumnoSel ? getGrupo(alumnoSel.group?.icon_path ?? "") : null;
+  const alumnoSel = alumnos.find((a) => a.id === activeUuid) ?? null;
 
-  async function handleEliminar() {
-    if (!alumnoSel) return;
-    const alumnoEliminado = alumnoSel;
-    setAlumnos((prev) => {
-      const siguiente = prev.filter((a) => a.id !== alumnoEliminado.id);
-      _cacheAlumnos = siguiente;
-      return siguiente;
-    });
-    setSelectedUuid(null);
-    setConfirmEliminarOpen(false);
-    try {
-      await eliminarAlumno(alumnoEliminado.id);
-    } catch (err) {
-      setAlumnos((prev) => [...prev, alumnoEliminado]);
-      setSelectedUuid(alumnoEliminado.id);
-      setErrorEliminar(
-        err instanceof Error ? err.message : "No se pudo eliminar el alumno."
-      );
-    }
-  }
-
-  function handleAlumnoGuardado(alumnoGuardado: ApiStudent) {
-    setModalAlumnoOpen(false);
-    setAlumnos((prev) => {
-      const existe = prev.find((a) => a.id === alumnoGuardado.id);
-      const siguiente = existe
-        ? prev.map((a) => (a.id === alumnoGuardado.id ? alumnoGuardado : a))
-        : [...prev, alumnoGuardado];
-      _cacheAlumnos = siguiente; // ← agregar
-      return siguiente;
-    });
-    setSelectedUuid(alumnoGuardado.id);
-  }
-
-  if (cargando)
+  if (cargandoAlumnos)
     return (
       <div
         className={styles.root}
@@ -138,12 +256,13 @@ export default function Alumnos() {
           justifyContent: "center",
           fontSize: 13,
           fontWeight: 700,
-          color: "var(--texto-3)"
+          color: "var(--texto-3)",
         }}
       >
         Cargando alumnos…
       </div>
     );
+
   if (errorMsg)
     return (
       <div
@@ -154,7 +273,7 @@ export default function Alumnos() {
           justifyContent: "center",
           fontSize: 13,
           fontWeight: 700,
-          color: "var(--rojo)"
+          color: "var(--rojo)",
         }}
       >
         {errorMsg}
@@ -220,7 +339,7 @@ export default function Alumnos() {
                 textAlign: "center",
                 fontSize: 12,
                 fontWeight: 700,
-                color: "var(--texto-3)"
+                color: "var(--texto-3)",
               }}
             >
               No se encontraron alumnos
@@ -231,7 +350,7 @@ export default function Alumnos() {
             return (
               <div
                 key={a.id}
-                className={`${styles.alItem} ${a.id === selectedUuid ? styles.alSel : ""}`}
+                className={`${styles.alItem} ${a.id === activeUuid ? styles.alSel : ""}`}
                 onClick={() => setSelectedUuid(a.id)}
               >
                 <div
@@ -239,7 +358,7 @@ export default function Alumnos() {
                   style={{
                     background: g?.light ?? "var(--gris-bg)",
                     color: g?.dark ?? "var(--texto-2)",
-                    border: `1.5px solid ${g?.color ?? "var(--gris-borde)"}`
+                    border: `1.5px solid ${g?.color ?? "var(--gris-borde)"}`,
                   }}
                 >
                   {a.name.charAt(0).toUpperCase()}
@@ -253,7 +372,7 @@ export default function Alumnos() {
                       className={styles.alTag}
                       style={{
                         background: g?.light ?? "var(--gris-bg)",
-                        color: g?.dark ?? "var(--texto-2)"
+                        color: g?.dark ?? "var(--texto-2)",
                       }}
                     >
                       {a.group?.name ?? "Sin grupo"}
@@ -270,7 +389,7 @@ export default function Alumnos() {
                       background: a.active
                         ? "var(--verde-light)"
                         : "var(--rojo-light)",
-                      color: a.active ? "var(--verde-s)" : "var(--rojo)"
+                      color: a.active ? "var(--verde-s)" : "var(--rojo)",
                     }}
                   >
                     {a.active ? "Activo" : "Baja"}
@@ -329,7 +448,7 @@ export default function Alumnos() {
                 background: "var(--rojo-light)",
                 borderRadius: 8,
                 padding: "8px 14px",
-                margin: "0 20px"
+                margin: "0 20px",
               }}
             >
               {errorEliminar}
@@ -337,7 +456,6 @@ export default function Alumnos() {
           )}
 
           <div className={styles.expContent}>
-            {/* HERO */}
             <div className={styles.alumnoHero}>
               <AnimalAvatar
                 group={alumnoSel.group?.icon_path ?? ""}
@@ -369,8 +487,8 @@ export default function Alumnos() {
                     {
                       num: "—",
                       lbl: "Avisos leídos",
-                      color: "var(--amarillo-s)"
-                    }
+                      color: "var(--amarillo-s)",
+                    },
                   ].map((sc) => (
                     <div key={sc.lbl} className={styles.statChip}>
                       <div className={styles.scNum} style={{ color: sc.color }}>
@@ -390,7 +508,7 @@ export default function Alumnos() {
                     style={{
                       fontSize: 11,
                       fontWeight: 700,
-                      color: "var(--texto-3)"
+                      color: "var(--texto-3)",
                     }}
                   >
                     CURP
@@ -399,7 +517,7 @@ export default function Alumnos() {
                     style={{
                       fontSize: 11,
                       fontWeight: 800,
-                      color: "var(--texto)"
+                      color: "var(--texto)",
                     }}
                   >
                     {alumnoSel.curp}
@@ -408,7 +526,6 @@ export default function Alumnos() {
               </div>
             </div>
 
-            {/* DATOS + ASISTENCIA */}
             <div className={styles.g2}>
               <div className={styles.dc}>
                 <div className={styles.dch}>
@@ -428,26 +545,26 @@ export default function Alumnos() {
                   {[
                     {
                       lbl: "Nombre completo",
-                      val: `${alumnoSel.name} ${alumnoSel.last_name}`
+                      val: `${alumnoSel.name} ${alumnoSel.last_name}`,
                     },
                     {
                       lbl: "Fecha de nacimiento",
-                      val: `${formatFecha(alumnoSel.birth_date)} · ${calcularEdad(alumnoSel.birth_date)}`
+                      val: `${formatFecha(alumnoSel.birth_date)} · ${calcularEdad(alumnoSel.birth_date)}`,
                     },
                     { lbl: "CURP", val: alumnoSel.curp },
                     {
                       lbl: "Tipo de sangre",
-                      val: alumnoSel.blood_type ?? "No registrado"
+                      val: alumnoSel.blood_type ?? "No registrado",
                     },
                     {
                       lbl: "Alergias",
                       val: alumnoSel.allergies ?? "Ninguna",
-                      color: alumnoSel.allergies ? "var(--rojo)" : undefined
+                      color: alumnoSel.allergies ? "var(--rojo)" : undefined,
                     },
                     {
                       lbl: "Medicamentos",
-                      val: alumnoSel.medicines ?? "Ninguno"
-                    }
+                      val: alumnoSel.medicines ?? "Ninguno",
+                    },
                   ].map((d) => (
                     <div key={d.lbl} className={styles.datoRow}>
                       <span className={styles.datoLbl}>{d.lbl}</span>
@@ -472,7 +589,7 @@ export default function Alumnos() {
                     {[
                       { color: "var(--verde)", lbl: "Presente" },
                       { color: "var(--rojo)", lbl: "Ausente" },
-                      { color: "var(--amarillo)", lbl: "Retardo" }
+                      { color: "var(--amarillo)", lbl: "Retardo" },
                     ].map((l) => (
                       <div
                         key={l.lbl}
@@ -482,7 +599,7 @@ export default function Alumnos() {
                           gap: 4,
                           fontSize: 10,
                           fontWeight: 700,
-                          color: "var(--texto-2)"
+                          color: "var(--texto-2)",
                         }}
                       >
                         <div
@@ -490,7 +607,7 @@ export default function Alumnos() {
                             width: 8,
                             height: 8,
                             borderRadius: 3,
-                            background: l.color
+                            background: l.color,
                           }}
                         />
                         {l.lbl}
@@ -512,14 +629,14 @@ export default function Alumnos() {
                       display: "flex",
                       gap: 6,
                       marginTop: 10,
-                      justifyContent: "center"
+                      justifyContent: "center",
                     }}
                   >
                     <span
                       style={{
                         fontSize: 11,
                         fontWeight: 900,
-                        color: "var(--verde)"
+                        color: "var(--verde)",
                       }}
                     >
                       14 presentes
@@ -529,7 +646,7 @@ export default function Alumnos() {
                       style={{
                         fontSize: 11,
                         fontWeight: 900,
-                        color: "var(--rojo)"
+                        color: "var(--rojo)",
                       }}
                     >
                       1 ausente
@@ -539,7 +656,7 @@ export default function Alumnos() {
                       style={{
                         fontSize: 11,
                         fontWeight: 900,
-                        color: "#B89600"
+                        color: "#B89600",
                       }}
                     >
                       1 retardo
@@ -549,7 +666,6 @@ export default function Alumnos() {
               </div>
             </div>
 
-            {/* MONTESSORI + AUTORIZADOS */}
             <div className={styles.g2}>
               <div className={styles.dc}>
                 <div className={styles.dch}>
@@ -569,7 +685,7 @@ export default function Alumnos() {
                           className={styles.areaBarra}
                           style={{
                             width: `${a.pct * 100}%`,
-                            background: a.color
+                            background: a.color,
                           }}
                         />
                       </div>
@@ -587,43 +703,326 @@ export default function Alumnos() {
 
               <div className={styles.dc}>
                 <div className={styles.dch}>
-                  <span className={styles.dct}>Personas autorizadas</span>
-                  <span className={styles.dcl}>+ Agregar</span>
+                  <div>
+                    <span className={styles.dct}>Padres y tutores</span>
+                    <div
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: "var(--texto-3)",
+                        marginTop: 2,
+                      }}
+                    >
+                      {familyMembers.length === 0
+                        ? "Sin padres registrados"
+                        : `${familyMembers.length} padre${familyMembers.length !== 1 ? "s" : ""}`}
+                    </div>
+                  </div>
+                  <span
+                    className={styles.dcl}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setModalPadresOpen(true)}
+                  >
+                    Gestionar
+                  </span>
                 </div>
                 <div className={styles.dcb}>
-                  {AUTORIZADOS.map((p) => (
-                    <div key={p.nombre} className={styles.autRow}>
-                      <div
-                        className={styles.autAv}
-                        style={{
-                          background: p.bg,
-                          color: p.color,
-                          border: `1.5px solid ${p.border}`
-                        }}
-                      >
-                        {p.inicial}
-                      </div>
-                      <div className={styles.autDatos}>
-                        <div className={styles.autNombre}>{p.nombre}</div>
-                        <div className={styles.autRel}>{p.rel}</div>
-                        <div className={styles.autTel}>{p.tel}</div>
-                      </div>
-                      <span
-                        className={styles.autBadge}
-                        style={{ background: p.badgeBg, color: p.badgeColor }}
-                      >
-                        {p.badge}
-                      </span>
+                  {familyMembers.length === 0 ? (
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "var(--texto-3)",
+                        textAlign: "center",
+                        padding: "16px 0",
+                      }}
+                    >
+                      Sin padres o tutores registrados
                     </div>
-                  ))}
-                  <button className={styles.btnAdd}>
-                    <MdAdd size={14} /> Agregar persona autorizada
-                  </button>
+                  ) : (
+                    familyMembers.map((m) => (
+                      <div key={m.id} className={styles.autRow}>
+                        <div
+                          className={styles.autAv}
+                          style={{
+                            background: "var(--amarillo-light)",
+                            color: "var(--amarillo-s)",
+                            border: "1.5px solid var(--amarillo)",
+                          }}
+                        >
+                          {m.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className={styles.autDatos}>
+                          <div className={styles.autNombre}>
+                            {m.name} {m.last_name}
+                          </div>
+                          <div className={styles.autRel}>{m.relationship}</div>
+                          {m.phone_number && (
+                            <div className={styles.autTel}>
+                              <MdPhone size={10} style={{ marginRight: 3 }} />
+                              {m.phone_number}
+                            </div>
+                          )}
+                        </div>
+                        {m.primary_contact && (
+                          <span
+                            className={styles.autBadge}
+                            style={{
+                              background: "var(--verde-light)",
+                              color: "var(--verde-s)",
+                            }}
+                          >
+                            Principal
+                          </span>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* BITÁCORAS */}
+            <div className={styles.dc}>
+              <div className={styles.dch}>
+                <div>
+                  <span className={styles.dct}>Contactos de emergencia</span>
+                  <div
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      color: "var(--texto-3)",
+                      marginTop: 2,
+                    }}
+                  >
+                    {contactosEmergencia.length === 0
+                      ? "Sin contactos registrados"
+                      : `${contactosEmergencia.length} contacto${contactosEmergencia.length !== 1 ? "s" : ""}`}
+                  </div>
+                </div>
+                <span
+                  className={styles.dcl}
+                  onClick={() => {
+                    setContactoEditando(null);
+                    setModalContactoOpen(true);
+                  }}
+                  style={{ cursor: "pointer" }}
+                >
+                  + Agregar
+                </span>
+              </div>
+              <div className={styles.dcb}>
+                {contactosEmergencia.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: "var(--texto-3)",
+                      textAlign: "center",
+                      padding: "16px 0",
+                    }}
+                  >
+                    No hay contactos de emergencia
+                  </div>
+                ) : (
+                  contactosEmergencia.map((c) => (
+                    <div key={c.id} className={styles.autRow}>
+                      <div
+                        className={styles.autAv}
+                        style={{
+                          background: "var(--rojo-light)",
+                          color: "var(--rojo)",
+                          border: "1.5px solid var(--rojo)",
+                        }}
+                      >
+                        {c.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className={styles.autDatos}>
+                        <div className={styles.autNombre}>
+                          {c.name} {c.last_name}
+                        </div>
+                        <div className={styles.autRel}>{c.relationship}</div>
+                        <div className={styles.autTel}>
+                          <MdPhone size={10} style={{ marginRight: 3 }} />
+                          {c.phone_number}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <span
+                          className={styles.dcl}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => {
+                            setContactoEditando(c);
+                            setModalContactoOpen(true);
+                          }}
+                        >
+                          Editar
+                        </span>
+                        <span
+                          className={styles.dcl}
+                          style={{ cursor: "pointer", color: "var(--rojo)" }}
+                          onClick={() => {
+                            setContactoAEliminar(c);
+                            setConfirmContactoOpen(true);
+                          }}
+                        >
+                          Eliminar
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className={styles.dc}>
+              <div className={styles.dch}>
+                <div>
+                  <span className={styles.dct}>Información médica</span>
+                  <div
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      color: "var(--texto-3)",
+                      marginTop: 2,
+                    }}
+                  >
+                    {doctores.length === 0
+                      ? "Sin médico registrado"
+                      : `${doctores.length} médico${doctores.length !== 1 ? "s" : ""}`}
+                  </div>
+                </div>
+                <span
+                  className={styles.dcl}
+                  onClick={() => {
+                    setDoctorEditando(null);
+                    setModalDoctorOpen(true);
+                  }}
+                  style={{ cursor: "pointer" }}
+                >
+                  + Agregar
+                </span>
+              </div>
+              <div className={styles.dcb}>
+                {doctores.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: "var(--texto-3)",
+                      textAlign: "center",
+                      padding: "16px 0",
+                    }}
+                  >
+                    No hay médico registrado
+                  </div>
+                ) : (
+                  doctores.map((d) => (
+                    <div key={d.id} className={styles.autRow}>
+                      <div
+                        className={styles.autAv}
+                        style={{
+                          background: "var(--turquesa-light)",
+                          color: "var(--turquesa-s)",
+                          border: "1.5px solid var(--turquesa)",
+                        }}
+                      >
+                        <MdLocalHospital size={16} />
+                      </div>
+                      <div className={styles.autDatos}>
+                        <div className={styles.autNombre}>
+                          Dr. {d.name} {d.last_name}
+                        </div>
+                        {d.clinic_name && (
+                          <div className={styles.autRel}>{d.clinic_name}</div>
+                        )}
+                        <div className={styles.autTel}>{d.phone_number}</div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <span
+                          className={styles.dcl}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => {
+                            setDoctorEditando(d);
+                            setModalDoctorOpen(true);
+                          }}
+                        >
+                          Editar
+                        </span>
+                        <span
+                          className={styles.dcl}
+                          style={{ cursor: "pointer", color: "var(--rojo)" }}
+                          onClick={() => {
+                            setDoctorAEliminar(d);
+                            setConfirmDoctorOpen(true);
+                          }}
+                        >
+                          Eliminar
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className={styles.dc}>
+              <div className={styles.dch}>
+                <span className={styles.dct}>Colegiaturas</span>
+              </div>
+              <div className={styles.dcb}>
+                {colegiaturas.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: "var(--texto-3)",
+                      textAlign: "center",
+                      padding: "16px 0",
+                    }}
+                  >
+                    Sin registros de colegiatura
+                  </div>
+                ) : (
+                  colegiaturas.map((c) => (
+                    <div key={c.id} className={styles.datoRow}>
+                      <span className={styles.datoLbl}>
+                        {formatPeriodo(c.period)}
+                      </span>
+                      <span className={styles.datoVal}>
+                        ${Number(c.amount).toLocaleString()}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                          background:
+                            c.status === "paid"
+                              ? "var(--verde-light)"
+                              : c.status === "overdue"
+                                ? "var(--rojo-light)"
+                                : "var(--amarillo-light)",
+                          color:
+                            c.status === "paid"
+                              ? "var(--verde-s)"
+                              : c.status === "overdue"
+                                ? "var(--rojo)"
+                                : "var(--amarillo-s)",
+                        }}
+                      >
+                        {c.status === "paid"
+                          ? "Pagado"
+                          : c.status === "overdue"
+                            ? "Vencido"
+                            : "Pendiente"}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             <div className={styles.dc}>
               <div className={styles.dch}>
                 <div>
@@ -633,7 +1032,7 @@ export default function Alumnos() {
                       fontSize: 10,
                       fontWeight: 700,
                       color: "var(--texto-3)",
-                      marginTop: 2
+                      marginTop: 2,
                     }}
                   >
                     28 observaciones en el ciclo
@@ -646,7 +1045,7 @@ export default function Alumnos() {
                 style={{
                   display: "grid",
                   gridTemplateColumns: "1fr 1fr 1fr",
-                  gap: "0 20px"
+                  gap: "0 20px",
                 }}
               >
                 {BITACORAS.map((b) => (
@@ -682,7 +1081,7 @@ export default function Alumnos() {
             justifyContent: "center",
             fontSize: 13,
             fontWeight: 700,
-            color: "var(--texto-3)"
+            color: "var(--texto-3)",
           }}
         >
           Selecciona un alumno para ver su expediente
@@ -697,12 +1096,82 @@ export default function Alumnos() {
         onSuccess={handleAlumnoGuardado}
       />
 
+      <ModalPadres
+        open={modalPadresOpen}
+        alumno={alumnoSel}
+        familyMembers={familyMembers}
+        onClose={() => setModalPadresOpen(false)}
+      />
+
       <ConfirmDialog
         open={confirmEliminarOpen}
         titulo="Eliminar alumno"
         mensaje={`¿Seguro que quieres eliminar a "${alumnoSel?.name} ${alumnoSel?.last_name}"? Esta acción no se puede deshacer.`}
-        onConfirm={handleEliminar}
+        onConfirm={() => alumnoSel && eliminarMutation.mutate(alumnoSel.id)}
         onCancel={() => setConfirmEliminarOpen(false)}
+      />
+
+      <ModalContactoEmergencia
+        key={contactoEditando?.id ?? "nuevo-contacto"}
+        open={modalContactoOpen}
+        contacto={contactoEditando}
+        alumnoUuid={activeUuid ?? ""}
+        onClose={() => {
+          setModalContactoOpen(false);
+          setContactoEditando(null);
+        }}
+        onSuccess={() => {
+          queryClient.invalidateQueries({
+            queryKey: ["emergency-contacts", activeUuid],
+          });
+          setModalContactoOpen(false);
+          setContactoEditando(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmContactoOpen}
+        titulo="Eliminar contacto"
+        mensaje={`¿Seguro que quieres eliminar a "${contactoAEliminar?.name} ${contactoAEliminar?.last_name}"?`}
+        onConfirm={() =>
+          contactoAEliminar &&
+          eliminarContactoMutation.mutate({ contactUuid: contactoAEliminar.id })
+        }
+        onCancel={() => {
+          setConfirmContactoOpen(false);
+          setContactoAEliminar(null);
+        }}
+      />
+      <ModalDoctor
+        key={doctorEditando?.id ?? "nuevo-doctor"}
+        open={modalDoctorOpen}
+        doctor={doctorEditando}
+        alumnoUuid={activeUuid ?? ""}
+        onClose={() => {
+          setModalDoctorOpen(false);
+          setDoctorEditando(null);
+        }}
+        onSuccess={() => {
+          queryClient.invalidateQueries({
+            queryKey: ["doctor-informations", activeUuid],
+          });
+          setModalDoctorOpen(false);
+          setDoctorEditando(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDoctorOpen}
+        titulo="Eliminar médico"
+        mensaje={`¿Seguro que quieres eliminar al Dr. "${doctorAEliminar?.name} ${doctorAEliminar?.last_name}"?`}
+        onConfirm={() =>
+          doctorAEliminar &&
+          eliminarDoctorMutation.mutate({ doctorUuid: doctorAEliminar.id })
+        }
+        onCancel={() => {
+          setConfirmDoctorOpen(false);
+          setDoctorAEliminar(null);
+        }}
       />
     </div>
   );

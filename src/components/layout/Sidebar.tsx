@@ -1,13 +1,13 @@
 import { NavLink } from "react-router-dom";
 import styles from "./Sidebar.module.css";
-import { MdGridView, MdGroups, MdPerson, MdHomeWork, MdCreditCard, MdCampaign, MdChat, MdLunchDining, MdPhotoLibrary, MdCalendarMonth, MdManageAccounts } from "react-icons/md";
+import { MdGridView, MdPerson, MdHomeWork, MdCreditCard, MdCampaign, MdChat, MdLunchDining, MdPhotoLibrary, MdCalendarMonth, MdManageAccounts } from "react-icons/md";
+import { useAuth } from "../../context/AuthContext";
 
 const NAV = [
     {
       seccion: "Principal",
       items: [
         { label: "Dashboard",   path: "/dashboard",   icon: <MdGridView size={18} /> },
-        { label: "Familias",    path: "/familias",    icon: <MdGroups size={18} /> },
         { label: "Alumnos",     path: "/alumnos",     icon: <MdPerson size={18} /> },
         { label: "Grupos",      path: "/grupos",      icon: <MdHomeWork size={18} /> },
       ]
@@ -42,6 +42,16 @@ const NAV = [
   ];
 
 export default function Sidebar() {
+
+  const { user } = useAuth();
+  const esAdmin = user?.role === "superadmin" || user?.role === "admin";
+
+  const navFiltrado = NAV.map((grupo) => ({
+    ...grupo,
+    items: grupo.items.filter((item) =>
+      item.path === "/usuarios" ? esAdmin : true
+    ),
+  })).filter((grupo) => grupo.items.length > 0);
 
   return (
     <aside className={styles.sidebar}>
@@ -95,7 +105,7 @@ export default function Sidebar() {
         </div>
       </div>
 
-      {NAV.map((grupo) => (
+      {navFiltrado.map((grupo) => (
         <div key={grupo.seccion} className={styles.section}>
           <div className={styles.sectionLbl}>{grupo.seccion}</div>
           {grupo.items.map((item) => (

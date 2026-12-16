@@ -1,141 +1,96 @@
-import { useState, useEffect } from "react";
-import { MdClose } from "react-icons/md";
+import { useEffect } from "react";
 import styles from "./ModalNivel.module.css";
-import type { ApiLevel, NivelForm } from "./types";
+import ModalBase from "../../components/ui/ModalBase";
 import { crearNivel, actualizarNivel } from "../../services/gruposService";
+import { nivelFormSchema, type Nivel, type NivelFormData } from "../../types";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "react-toastify";
 
 interface Props {
   open: boolean;
-  nivel?: ApiLevel | null;
+  nivel?: Nivel | null;
   onClose: () => void;
   onSuccess: () => void;
 }
 
+const initialValues: NivelFormData = {
+  name: "",
+  description: "",
+};
+
 export default function ModalNivel({ open, nivel, onClose, onSuccess }: Props) {
-  const [form, setForm] = useState<NivelForm>({
-    name: "",
-    description: "",
-    order: 1
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors }
+  } = useForm<NivelFormData>({
+    resolver: zodResolver(nivelFormSchema),
+    defaultValues: initialValues
   });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const queryClient = useQueryClient();
+  const { mutate, isPending } = useMutation({
+    mutationFn: (formData: NivelFormData) =>
+      nivel ? actualizarNivel(nivel.id, formData) : crearNivel(formData),
+    onSuccess: () => {
+      toast.success(nivel ? "Nivel actualizado" : "Nivel creado");
+      queryClient.invalidateQueries({ queryKey: ["niveles"] });
+      queryClient.invalidateQueries({ queryKey: ["grupos"] });
+      onSuccess();
+    },
+    onError: (error) => {
+      setError("root", {
+        message: error instanceof Error ? error.message : "Error inesperado"
+      });
+    }
+  });
 
   useEffect(() => {
     if (nivel) {
-      setForm({
+      reset({
         name: nivel.name,
         description: nivel.description ?? "",
-        order: nivel.order
       });
     } else {
-      setForm({ name: "", description: "", order: 1 });
+      reset(initialValues);
     }
-    setError(null);
-  }, [nivel, open]);
+  }, [nivel, open, reset]);
 
-  if (!open) return null;
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    try {
-      if (nivel) {
-        await actualizarNivel(nivel.id, form);
-      } else {
-        await crearNivel(form);
-      }
-      onSuccess();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Ocurrió un error inesperado."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
+  const handleForm = (formData: NivelFormData) => mutate(formData);
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.header}>
-          <span className={styles.titulo}>
-            {nivel ? "Editar nivel" : "Nuevo nivel"}
-          </span>
-          <button className={styles.closeBtn} type="button" onClick={onClose}>
-            <MdClose size={16} />
-          </button>
-        </div>
+    <ModalBase
+      open={open}
+      title={nivel ? "Editar nivel" : "Nuevo nivel"}
+      onClose={onClose}
+      onSubmit={handleSubmit(handleForm)}
+      isPending={isPending}
+      submitLabel={nivel ? "Guardar cambios" : "Crear nivel"}
+    >
+      {errors.root && <div className={styles.error}>{errors.root.message}</div>}
 
-        <form onSubmit={handleSubmit}>
-          <div className={styles.body}>
-            {error && <div className={styles.error}>{error}</div>}
-
-            <div className={styles.campo}>
-              <span className={styles.label}>Nombre del nivel *</span>
-              <input
-                className={styles.input}
-                placeholder="ej. Casa de niños"
-                value={form.name}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, name: e.target.value }))
-                }
-                required
-              />
-            </div>
-
-            <div className={styles.campo}>
-              <span className={styles.label}>Descripción</span>
-              <textarea
-                className={styles.textarea}
-                placeholder="Descripción breve del nivel educativo…"
-                value={form.description}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, description: e.target.value }))
-                }
-              />
-            </div>
-
-            <div className={styles.campo}>
-              <span className={styles.label}>Orden de aparición *</span>
-              <input
-                className={styles.input}
-                type="number"
-                min={1}
-                value={form.order}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    order: parseInt(e.target.value) || 1
-                  }))
-                }
-                required
-              />
-            </div>
-          </div>
-
-          <div className={styles.footer}>
-            <button
-              type="button"
-              className={styles.btnCancel}
-              onClick={onClose}
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className={styles.btnSubmit}
-              disabled={loading || !form.name.trim()}
-            >
-              {loading
-                ? "Guardando…"
-                : nivel
-                  ? "Guardar cambios"
-                  : "Crear nivel"}
-            </button>
-          </div>
-        </form>
+      <div className={styles.campo}>
+        <span className={styles.label}>Nombre del nivel *</span>
+        <input
+          className={styles.input}
+          placeholder="ej. Casa de niños"
+          {...register("name")}
+          required
+        />
       </div>
-    </div>
+
+      <div className={styles.campo}>
+        <span className={styles.label}>Descripción</span>
+        <textarea
+          className={styles.textarea}
+          placeholder="Descripción breve del nivel educativo…"
+          {...register("description")}
+        />
+      </div>
+    </ModalBase>
   );
 }

@@ -1,20 +1,32 @@
-import { useState, useEffect } from "react";
-import { MdClose } from "react-icons/md";
+import { useEffect, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "react-toastify";
+import ModalBase from "../../components/ui/ModalBase";
 import styles from "./ModalAlumno.module.css";
-import type { ApiStudent, AlumnoForm } from "./types";
-import type { ApiGroup } from "../Grupos/types";
+import {
+  alumnoFormSchema,
+  type Alumno,
+  type AlumnoFormData,
+  type Grupo,
+  type PadrePendiente
+} from "../../types";
 import { crearAlumno, actualizarAlumno } from "../../services/alumnosService";
+import SeccionPadres from "./SeccionPadres";
+import { crearUsuario } from "../../services/usuariosService";
+import { vincularFamilyMember, getFamilyMembers } from "../../services/familyMembersService";
 
 interface Props {
   open: boolean;
-  alumno?: ApiStudent | null;
-  grupos: ApiGroup[];
+  alumno?: Alumno | null;
+  grupos: Grupo[];
   defaultGroupUuid?: string;
   onClose: () => void;
-  onSuccess: (alumno: ApiStudent) => void;
+  onSuccess: (alumno: Alumno) => void;
 }
 
-const FORM_VACIO: AlumnoForm = {
+const initialValues: AlumnoFormData = {
   group_uuid: "",
   name: "",
   last_name: "",
@@ -34,17 +46,109 @@ export default function ModalAlumno({
   onClose,
   onSuccess
 }: Props) {
-  const [form, setForm] = useState<AlumnoForm>(FORM_VACIO);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    setValue,
+    control,
+    formState: { errors }
+  } = useForm<AlumnoFormData>({
+    resolver: zodResolver(alumnoFormSchema),
+    defaultValues: initialValues
+  });
+
+  const queryClient = useQueryClient();
+
+  const { data: familyMembers = [] } = useQuery({
+    queryKey: ["family-members", alumno?.id],
+    queryFn: () => getFamilyMembers(alumno!.id),
+    enabled: !!alumno?.id
+  });
+
+  const [padresPendientes, setPadresPendientes] = useState<PadrePendiente[]>(
+    []
+  );
+
+  const { mutate, isPending } = useMutation({
+    mutationFn: async (formData: AlumnoFormData) => {
+      if (alumno) {
+        return actualizarAlumno(alumno.id, formData);
+      }
+
+      const alumnoGuardado = await crearAlumno(formData);
+
+      const erroresPadres: string[] = [];
+
+      for (const padre of padresPendientes) {
+        try {
+          if (padre.tipo === "existente") {
+            await vincularFamilyMember(alumnoGuardado.id, {
+              user_uuid: padre.usuario.id,
+              relationship: padre.relationship,
+              primary_contact: padre.primary_contact
+            });
+          } else {
+            const usuarioCreado = await crearUsuario({
+              name: padre.formData.name,
+              last_name: padre.formData.last_name,
+              email: padre.formData.email,
+              phone_number: padre.formData.phone_number,
+              password: padre.formData.password,
+              password_confirmation: padre.formData.password_confirmation,
+              role: "family",
+              active: true
+            });
+            await vincularFamilyMember(alumnoGuardado.id, {
+              user_uuid: usuarioCreado.id,
+              relationship: padre.formData.relationship,
+              primary_contact: padre.formData.primary_contact
+            });
+          }
+        } catch {
+          const nombre =
+            padre.tipo === "existente"
+              ? `${padre.usuario.name} ${padre.usuario.last_name}`
+              : `${padre.formData.name} ${padre.formData.last_name}`;
+          erroresPadres.push(nombre);
+        }
+      }
+
+      if (erroresPadres.length > 0) {
+        toast.warning(
+          `Alumno creado. No se pudieron vincular: ${erroresPadres.join(", ")}`
+        );
+      }
+
+      return alumnoGuardado;
+    },
+    onSuccess: (alumnoGuardado) => {
+      toast.success(alumno ? "Alumno actualizado" : "Alumno creado");
+      queryClient.invalidateQueries({ queryKey: ["alumnos"] });
+      onSuccess(alumnoGuardado);
+    },
+    onError: (error) => {
+      setError("root", {
+        message:
+          error instanceof Error
+            ? error.message
+            : "Ocurrió un error inesperado."
+      });
+    }
+  });
+
+  const active = useWatch({ control, name: "active" });
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPadresPendientes([]);
     if (alumno) {
-      setForm({
+      reset({
         group_uuid: alumno.group?.id ?? "",
         name: alumno.name,
         last_name: alumno.last_name,
-        birth_date: alumno.birth_date,
+        birth_date: alumno.birth_date.substring(0, 10),
         curp: alumno.curp,
         blood_type: alumno.blood_type ?? "",
         allergies: alumno.allergies ?? "",
@@ -52,199 +156,148 @@ export default function ModalAlumno({
         active: alumno.active
       });
     } else {
-      setForm({
-        ...FORM_VACIO,
+      reset({
+        ...initialValues,
         group_uuid: defaultGroupUuid ?? grupos[0]?.id ?? ""
       });
     }
-    setError(null);
-  }, [alumno, open, grupos, defaultGroupUuid]);
-
-  if (!open) return null;
-
-  const set = <K extends keyof AlumnoForm>(key: K, val: AlumnoForm[K]) =>
-    setForm((f) => ({ ...f, [key]: val }));
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    try {
-      const alumnoGuardado = alumno
-        ? await actualizarAlumno(alumno.id, form)
-        : await crearAlumno(form);
-      onSuccess(alumnoGuardado);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Ocurrió un error inesperado."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
+  }, [alumno, open, grupos, defaultGroupUuid, reset, setPadresPendientes]);
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.header}>
-          <span className={styles.titulo}>
-            {alumno ? "Editar alumno" : "Nuevo alumno"}
-          </span>
-          <button className={styles.closeBtn} type="button" onClick={onClose}>
-            <MdClose size={16} />
-          </button>
+    <ModalBase
+      open={open}
+      title={alumno ? "Editar alumno" : "Nuevo alumno"}
+      onClose={onClose}
+      onSubmit={handleSubmit((data) => mutate(data))}
+      isPending={isPending}
+      submitLabel={alumno ? "Guardar cambios" : "Crear alumno"}
+    >
+      {errors.root && <div className={styles.error}>{errors.root.message}</div>}
+
+      <div className={styles.g2}>
+        <div className={styles.campo}>
+          <span className={styles.label}>Nombre *</span>
+          <input
+            className={styles.input}
+            type="text"
+            placeholder="ej. Sofía"
+            {...register("name")}
+          />
+          {errors.name && (
+            <span className={styles.errorField}>{errors.name.message}</span>
+          )}
         </div>
-
-        <form onSubmit={handleSubmit} className={styles.form}>
-          <div className={styles.body}>
-            {error && <div className={styles.error}>{error}</div>}
-
-            {/* NOMBRE Y APELLIDOS */}
-            <div className={styles.g2}>
-              <div className={styles.campo}>
-                <span className={styles.label}>Nombre *</span>
-                <input
-                  className={styles.input}
-                  type="text"
-                  placeholder="ej. Sofía"
-                  value={form.name}
-                  onChange={(e) => set("name", e.target.value)}
-                  required
-                />
-              </div>
-              <div className={styles.campo}>
-                <span className={styles.label}>Apellidos *</span>
-                <input
-                  className={styles.input}
-                  type="text"
-                  placeholder="ej. Ramírez Mendoza"
-                  value={form.last_name}
-                  onChange={(e) => set("last_name", e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            {/* FECHA DE NACIMIENTO Y CURP */}
-            <div className={styles.g2}>
-              <div className={styles.campo}>
-                <span className={styles.label}>Fecha de nacimiento *</span>
-                <input
-                  className={styles.input}
-                  type="date"
-                  value={form.birth_date}
-                  onChange={(e) => set("birth_date", e.target.value)}
-                  required
-                />
-              </div>
-              <div className={styles.campo}>
-                <span className={styles.label}>CURP *</span>
-                <input
-                  className={styles.input}
-                  type="text"
-                  placeholder="ej. RASF201015..."
-                  value={form.curp}
-                  onChange={(e) => set("curp", e.target.value.toUpperCase())}
-                  maxLength={18}
-                  required
-                />
-              </div>
-            </div>
-
-            {/* GRUPO */}
-            <div className={styles.campo}>
-              <span className={styles.label}>Grupo</span>
-              <select
-                className={styles.input}
-                value={form.group_uuid}
-                onChange={(e) => set("group_uuid", e.target.value)}
-              >
-                <option value="">Sin grupo asignado</option>
-                {grupos.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* TIPO DE SANGRE */}
-            <div className={styles.campo}>
-              <span className={styles.label}>Tipo de sangre</span>
-              <input
-                className={styles.input}
-                type="text"
-                placeholder="ej. O+, A-, AB+"
-                value={form.blood_type}
-                onChange={(e) => set("blood_type", e.target.value)}
-                maxLength={3}
-              />
-            </div>
-
-            {/* ALERGIAS */}
-            <div className={styles.campo}>
-              <span className={styles.label}>Alergias</span>
-              <textarea
-                className={styles.textarea}
-                placeholder="Describe las alergias conocidas…"
-                value={form.allergies}
-                onChange={(e) => set("allergies", e.target.value)}
-              />
-            </div>
-
-            {/* MEDICAMENTOS */}
-            <div className={styles.campo}>
-              <span className={styles.label}>Medicamentos</span>
-              <textarea
-                className={styles.textarea}
-                placeholder="Medicamentos que toma regularmente…"
-                value={form.medicines}
-                onChange={(e) => set("medicines", e.target.value)}
-              />
-            </div>
-
-            {/* ACTIVO */}
-            <div className={styles.toggleRow}>
-              <span className={styles.toggleLbl}>Alumno activo</span>
-              <div
-                className={`${styles.toggle} ${form.active ? styles.togOn : styles.togOff}`}
-                onClick={() => set("active", !form.active)}
-              >
-                <div
-                  className={`${styles.tThumb} ${form.active ? styles.onPos : styles.offPos}`}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.footer}>
-            <button
-              type="button"
-              className={styles.btnCancel}
-              onClick={onClose}
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className={styles.btnSubmit}
-              disabled={
-                loading ||
-                !form.name ||
-                !form.last_name ||
-                !form.birth_date ||
-                !form.curp
-              }
-            >
-              {loading
-                ? "Guardando…"
-                : alumno
-                  ? "Guardar cambios"
-                  : "Crear alumno"}
-            </button>
-          </div>
-        </form>
+        <div className={styles.campo}>
+          <span className={styles.label}>Apellidos *</span>
+          <input
+            className={styles.input}
+            type="text"
+            placeholder="ej. Ramírez Mendoza"
+            {...register("last_name")}
+          />
+          {errors.last_name && (
+            <span className={styles.errorField}>
+              {errors.last_name.message}
+            </span>
+          )}
+        </div>
       </div>
-    </div>
+
+      <div className={styles.g2}>
+        <div className={styles.campo}>
+          <span className={styles.label}>Fecha de nacimiento *</span>
+          <input
+            className={styles.input}
+            type="date"
+            {...register("birth_date")}
+          />
+        </div>
+        <div className={styles.campo}>
+          <span className={styles.label}>CURP *</span>
+          <input
+            className={styles.input}
+            type="text"
+            placeholder="ej. RASF201015..."
+            {...register("curp")}
+            onChange={(e) =>
+              setValue("curp", e.target.value.toUpperCase(), {
+                shouldValidate: true
+              })
+            }
+            maxLength={18}
+          />
+          {errors.curp && (
+            <span className={styles.errorField}>{errors.curp.message}</span>
+          )}
+        </div>
+      </div>
+
+      <div className={styles.campo}>
+        <span className={styles.label}>Grupo</span>
+        <select className={styles.input} {...register("group_uuid")}>
+          <option value="">Sin grupo asignado</option>
+          {grupos.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className={styles.campo}>
+        <span className={styles.label}>Tipo de sangre</span>
+        <input
+          className={styles.input}
+          type="text"
+          placeholder="ej. O+, A-, AB+"
+          {...register("blood_type")}
+          maxLength={5}
+        />
+      </div>
+
+      <div className={styles.campo}>
+        <span className={styles.label}>Alergias</span>
+        <textarea
+          className={styles.textarea}
+          placeholder="Describe las alergias conocidas…"
+          {...register("allergies")}
+        />
+      </div>
+
+      <div className={styles.campo}>
+        <span className={styles.label}>Medicamentos</span>
+        <textarea
+          className={styles.textarea}
+          placeholder="Medicamentos que toma regularmente…"
+          {...register("medicines")}
+        />
+      </div>
+
+      {alumno ? (
+        <SeccionPadres
+          modo="editar"
+          studentUuid={alumno.id}
+          familyMembers={familyMembers}
+        />
+      ) : (
+        <SeccionPadres
+          modo="crear"
+          padresPendientes={padresPendientes}
+          onChangePendientes={setPadresPendientes}
+        />
+      )}
+
+      <div className={styles.toggleRow}>
+        <span className={styles.toggleLbl}>Alumno activo</span>
+        <div
+          className={`${styles.toggle} ${active ? styles.togOn : styles.togOff}`}
+          onClick={() => setValue("active", !active)}
+        >
+          <div
+            className={`${styles.tThumb} ${active ? styles.onPos : styles.offPos}`}
+          />
+        </div>
+      </div>
+    </ModalBase>
   );
 }

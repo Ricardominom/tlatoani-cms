@@ -1,124 +1,213 @@
-import { useState, useEffect } from "react";
-import { MdClose, MdEdit, MdDelete, MdAdd } from "react-icons/md";
+import { useState, useEffect, useRef } from "react";
+import { MdClose, MdEdit, MdDelete, MdAdd, MdDragHandle } from "react-icons/md";
 import styles from "./ModalGestionNiveles.module.css";
-import type { ApiLevel, NivelForm } from "./types";
 import {
   crearNivel,
   actualizarNivel,
-  eliminarNivel
+  eliminarNivel,
+  reorderNiveles,
 } from "../../services/gruposService";
 import ConfirmDialog from "../../components/ui/ConfirmDialog";
+import { nivelFormSchema, type Nivel, type NivelFormData } from "../../types";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "react-toastify";
 
 interface Props {
   open: boolean;
-  niveles: ApiLevel[];
+  niveles: Nivel[];
   onClose: () => void;
-  onSuccess: (niveles: ApiLevel[]) => void;
+  onSuccess: () => void;
 }
 
-const FORM_VACIO: NivelForm = { name: "", description: "", order: 1 };
+const initialValues: NivelFormData = {
+  name: "",
+  description: "",
+};
 
 export default function ModalGestionNiveles({
   open,
   niveles,
   onClose,
-  onSuccess
+  onSuccess,
 }: Props) {
-  const [editando, setEditando] = useState<ApiLevel | "nuevo" | null>(null);
-  const [form, setForm] = useState<NivelForm>(FORM_VACIO);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [eliminando, setEliminando] = useState<string | null>(null);
-  const [nivelAEliminar, setNivelAEliminar] = useState<ApiLevel | null>(null);
+  const [editando, setEditando] = useState<Nivel | "nuevo" | null>(null);
+  const [nivelAEliminar, setNivelAEliminar] = useState<Nivel | null>(null);
+  const [eliminarError, setEliminarError] = useState<string | null>(null);
+  const [localNiveles, setLocalNiveles] = useState<Nivel[]>([]);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const dragIndex = useRef<number | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors },
+  } = useForm({
+    resolver: zodResolver(nivelFormSchema),
+    defaultValues: initialValues,
+  });
+
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!open) setEditando(null);
-  }, [open]);
+    setLocalNiveles([...niveles].sort((a, b) => a.order - b.order));
+  }, [niveles]);
+
+  const { mutate, isPending } = useMutation({
+    mutationFn: (formData: NivelFormData) => {
+      if (editando === "nuevo") return crearNivel(formData);
+      if (editando !== null) return actualizarNivel(editando.id, formData);
+      return Promise.reject(new Error("Estado inválido"));
+    },
+    onSuccess: () => {
+      toast.success(
+        editando === "nuevo" ? "Nivel creado" : "Nivel actualizado",
+      );
+      queryClient.invalidateQueries({ queryKey: ["niveles"] });
+      queryClient.invalidateQueries({ queryKey: ["grupos"] });
+      setEditando(null);
+      onSuccess();
+    },
+    onError: (error) => {
+      setError("root", {
+        message:
+          error instanceof Error
+            ? error.message
+            : "Ocurrió un error inesperado.",
+      });
+    },
+  });
+
+  const {
+    mutate: mutateEliminar,
+    isPending: eliminandoPending,
+    variables: eliminandoId,
+  } = useMutation({
+    mutationFn: (uuid: string) => eliminarNivel(uuid),
+    onSuccess: () => {
+      toast.success("Nivel eliminado");
+      queryClient.invalidateQueries({ queryKey: ["niveles"] });
+      queryClient.invalidateQueries({ queryKey: ["grupos"] });
+      onSuccess();
+    },
+    onError: (error) => {
+      setEliminarError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo eliminar el nivel.",
+      );
+    },
+  });
+
+  const { mutate: mutateReorder } = useMutation({
+    mutationFn: (uuids: string[]) => reorderNiveles(uuids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["niveles"] });
+      queryClient.invalidateQueries({ queryKey: ["grupos"] });
+    },
+    onError: () => {
+      setLocalNiveles([...niveles].sort((a, b) => a.order - b.order));
+      toast.error("No se pudo reordenar los niveles");
+    },
+  });
 
   useEffect(() => {
     if (editando === "nuevo") {
-      setForm({ ...FORM_VACIO, order: niveles.length + 1 });
+      reset(initialValues);
     } else if (editando !== null) {
-      setForm({
+      reset({
         name: editando.name,
         description: editando.description ?? "",
-        order: editando.order
       });
     }
-    setFormError(null);
-  }, [editando]);
+  }, [editando, reset]);
 
-  async function handleGuardar(e: React.FormEvent) {
+  function handleDragStart(index: number) {
+    dragIndex.current = index;
+    setDraggingIndex(index);
+  }
+
+  function handleDragOver(e: React.DragEvent, index: number) {
     e.preventDefault();
-    setSaving(true);
-    setFormError(null);
-    try {
-      if (editando === "nuevo") {
-        const nuevo = await crearNivel(form);
-        onSuccess([...niveles, nuevo]);
-      } else if (editando !== null) {
-        const actualizando = await actualizarNivel(editando.id, form);
-        onSuccess(
-          niveles.map((n) => (n.id === editando.id ? actualizando : n))
-        );
-      }
-      setEditando(null);
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Ocurrió un error inesperado."
-      );
-    } finally {
-      setSaving(false);
-    }
+    if (dragIndex.current === null || dragIndex.current === index) return;
+    const reordered = [...localNiveles];
+    const [moved] = reordered.splice(dragIndex.current, 1);
+    reordered.splice(index, 0, moved);
+    dragIndex.current = index;
+    setDraggingIndex(index);
+    setLocalNiveles(reordered);
   }
 
-  async function handleEliminar() {
+  function handleDragEnd() {
+    mutateReorder(localNiveles.map((n) => n.id));
+    dragIndex.current = null;
+    setDraggingIndex(null);
+  }
+
+  const handleGuardar = (formData: NivelFormData) => mutate(formData);
+
+  function handleEliminar() {
     if (!nivelAEliminar) return;
-    setEliminando(nivelAEliminar.id);
+    mutateEliminar(nivelAEliminar.id);
     setNivelAEliminar(null);
-    try {
-      await eliminarNivel(nivelAEliminar.id);
-      onSuccess(niveles.filter((n) => n.id !== nivelAEliminar.id));
-    } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "No se pudo eliminar el nivel."
-      );
-    } finally {
-      setEliminando(null);
-    }
   }
 
-  function toggleEditar(nivel: ApiLevel) {
+  function toggleEditar(nivel: Nivel) {
     const yaEditando =
       editando !== "nuevo" && editando !== null && editando.id === nivel.id;
     setEditando(yaEditando ? null : nivel);
   }
 
+  function handleCerrar() {
+    setEditando(null);
+    onClose();
+  }
+
   if (!open) return null;
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
+    <div className={styles.overlay} onClick={handleCerrar}>
       <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
           <span className={styles.titulo}>Gestionar niveles</span>
-          <button className={styles.closeBtn} type="button" onClick={onClose}>
+          <button
+            className={styles.closeBtn}
+            type="button"
+            onClick={handleCerrar}
+          >
             <MdClose size={16} />
           </button>
         </div>
 
         <div className={styles.body}>
-          {niveles.length === 0 ? (
+          {eliminarError && <div className={styles.error}>{eliminarError}</div>}
+
+          {localNiveles.length === 0 ? (
             <div className={styles.empty}>No hay niveles creados aún</div>
           ) : (
-            niveles.map((n) => {
+            localNiveles.map((n, index) => {
               const isEditing =
                 editando !== "nuevo" &&
                 editando !== null &&
                 editando.id === n.id;
               return (
-                <div key={n.id}>
-                  <div className={styles.nivelRow}>
-                    <div className={styles.nivelOrden}>{n.order}</div>
+                <div
+                  key={n.id}
+                  draggable
+                  onDragStart={() => handleDragStart(index)}
+                  onDragOver={(e) => handleDragOver(e, index)}
+                  onDragEnd={handleDragEnd}
+                >
+                  <div
+                    className={`${styles.nivelRow} ${draggingIndex === index ? styles.dragging : ""}`}
+                  >
+                    <button className={styles.dragHandle} type="button">
+                      <MdDragHandle size={16} />
+                    </button>
+                    <div className={styles.nivelOrden}>{index + 1}</div>
                     <div className={styles.nivelInfo}>
                       <span className={styles.nivelNombre}>{n.name}</span>
                       {n.description && (
@@ -138,7 +227,7 @@ export default function ModalGestionNiveles({
                       <button
                         className={`${styles.btnAcc} ${styles.btnDel}`}
                         onClick={() => setNivelAEliminar(n)}
-                        disabled={eliminando === n.id}
+                        disabled={eliminandoPending && eliminandoId === n.id}
                         title="Eliminar"
                       >
                         <MdDelete size={13} />
@@ -149,19 +238,18 @@ export default function ModalGestionNiveles({
                   {isEditing && (
                     <form
                       className={styles.inlineForm}
-                      onSubmit={handleGuardar}
+                      onSubmit={handleSubmit(handleGuardar)}
                     >
-                      {formError && (
-                        <div className={styles.error}>{formError}</div>
+                      {errors.root && (
+                        <div className={styles.error}>
+                          {errors.root.message}
+                        </div>
                       )}
                       <div className={styles.campo}>
                         <span className={styles.label}>Nombre *</span>
                         <input
                           className={styles.input}
-                          value={form.name}
-                          onChange={(e) =>
-                            setForm((f) => ({ ...f, name: e.target.value }))
-                          }
+                          {...register("name")}
                           autoFocus
                           required
                         />
@@ -170,28 +258,7 @@ export default function ModalGestionNiveles({
                         <span className={styles.label}>Descripción</span>
                         <input
                           className={styles.input}
-                          value={form.description}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              description: e.target.value
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className={styles.campo}>
-                        <span className={styles.label}>Orden</span>
-                        <input
-                          className={styles.input}
-                          type="number"
-                          min={1}
-                          value={form.order}
-                          onChange={(e) =>
-                            setForm((f) => ({
-                              ...f,
-                              order: parseInt(e.target.value) || 1
-                            }))
-                          }
+                          {...register("description")}
                         />
                       </div>
                       <div className={styles.inlineFooter}>
@@ -205,9 +272,9 @@ export default function ModalGestionNiveles({
                         <button
                           type="submit"
                           className={styles.btnSubmit}
-                          disabled={saving || !form.name.trim()}
+                          disabled={isPending}
                         >
-                          {saving ? "Guardando…" : "Guardar cambios"}
+                          {isPending ? "Guardando…" : "Guardar cambios"}
                         </button>
                       </div>
                     </form>
@@ -218,17 +285,19 @@ export default function ModalGestionNiveles({
           )}
 
           {editando === "nuevo" && (
-            <form className={styles.inlineForm} onSubmit={handleGuardar}>
-              {formError && <div className={styles.error}>{formError}</div>}
+            <form
+              className={styles.inlineForm}
+              onSubmit={handleSubmit(handleGuardar)}
+            >
+              {errors.root && (
+                <div className={styles.error}>{errors.root.message}</div>
+              )}
               <div className={styles.campo}>
                 <span className={styles.label}>Nombre *</span>
                 <input
                   className={styles.input}
                   placeholder="ej. Preescolar"
-                  value={form.name}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, name: e.target.value }))
-                  }
+                  {...register("name")}
                   autoFocus
                   required
                 />
@@ -238,25 +307,7 @@ export default function ModalGestionNiveles({
                 <input
                   className={styles.input}
                   placeholder="Descripción breve…"
-                  value={form.description}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, description: e.target.value }))
-                  }
-                />
-              </div>
-              <div className={styles.campo}>
-                <span className={styles.label}>Orden</span>
-                <input
-                  className={styles.input}
-                  type="number"
-                  min={1}
-                  value={form.order}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      order: parseInt(e.target.value) || 1
-                    }))
-                  }
+                  {...register("description")}
                 />
               </div>
               <div className={styles.inlineFooter}>
@@ -270,9 +321,9 @@ export default function ModalGestionNiveles({
                 <button
                   type="submit"
                   className={styles.btnSubmit}
-                  disabled={saving || !form.name.trim()}
+                  disabled={isPending}
                 >
-                  {saving ? "Guardando…" : "Crear nivel"}
+                  {isPending ? "Guardando…" : "Crear nivel"}
                 </button>
               </div>
             </form>
@@ -290,9 +341,13 @@ export default function ModalGestionNiveles({
           </button>
         </div>
       </div>
+
       <ConfirmDialog
         open={nivelAEliminar !== null}
         titulo="Eliminar nivel"
+        mensaje={`¿Seguro que quieres eliminar "${nivelAEliminar?.name}"? Los grupos de este nivel quedarán 
+  sin nivel asignado.`}
+        onConfirm={handleEliminar}
         mensaje={`¿Seguro que quieres eliminar "${nivelAEliminar?.name}"? Los grupos de este nivel quedarán sin nivel asignado.`}
         onConfirm={handleEliminar}
         onCancel={() => setNivelAEliminar(null)}

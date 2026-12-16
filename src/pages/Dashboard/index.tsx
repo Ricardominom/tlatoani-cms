@@ -1,15 +1,28 @@
-import React from "react";
+import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import styles from "./Dashboard.module.css";
-import { AnimalIcon } from "../../components/ui/AnimalKit";
-import { MdGroups, MdCreditCard, MdCampaign, MdChat, MdLunchDining } from "react-icons/md";
+import { AnimalIcon, GRUPOS } from "../../components/ui/AnimalKit";
+import {
+  MdGroups,
+  MdCreditCard,
+  MdCampaign,
+  MdChat,
+  MdLunchDining,
+  MdPeople,
+  MdSchool,
+  MdPeopleAlt,
+} from "react-icons/md";
+import { getAlumnos } from "../../services/alumnosService";
+import { getGrupos } from "../../services/gruposService";
+import { getUsuarios } from "../../services/usuariosService";
+import { getColegiaturas } from "../../services/colegiaturasService";
 
 interface StatItem {
-  num: number;
+  num: number | string;
   lbl: string;
   delta: string;
-  tipo: string;
   acento: string;
-  icono: React.ReactNode;
+  icono: ReactNode;
   iconoBg: string;
   numColor?: string;
 }
@@ -18,7 +31,7 @@ interface ActividadItem {
   inicial: string;
   bg: string;
   color: string;
-  txt: React.ReactNode;
+  txt: ReactNode;
   hora: string;
   tipo: string;
   tipoBg: string;
@@ -26,7 +39,7 @@ interface ActividadItem {
 }
 
 interface AlertaItem {
-  icono: React.ReactNode;
+  icono: ReactNode;
   iconoBg: string;
   titulo: string;
   desc: string;
@@ -34,85 +47,6 @@ interface AlertaItem {
   badgeBg: string;
   badgeColor: string;
 }
-
-const STATS: StatItem[] = [
-  {
-    num: 87,
-    lbl: "Alumnos presentes",
-    delta: "85% de asistencia",
-    tipo: "up",
-    acento: "var(--verde)",
-    icono: <MdGroups size={20} color="var(--verde)" />,
-    iconoBg: "var(--verde-light)"
-  },
-  {
-    num: 12,
-    lbl: "Colegiaturas vencidas",
-    delta: "$38,400 pendiente",
-    tipo: "down",
-    acento: "var(--rojo)",
-    icono: <MdCreditCard size={20} color="var(--rojo)" />,
-    iconoBg: "var(--rojo-light)",
-    numColor: "var(--rojo)"
-  },
-  {
-    num: 23,
-    lbl: "Avisos sin confirmar",
-    delta: "3 salones pendientes",
-    tipo: "neutral",
-    acento: "var(--amarillo)",
-    icono: <MdCampaign size={20} color="#B89600" />,
-    iconoBg: "var(--amarillo-light)"
-  },
-  {
-    num: 3,
-    lbl: "Mensajes sin leer",
-    delta: "de 2 maestros",
-    tipo: "neutral",
-    acento: "var(--turquesa)",
-    icono: <MdChat size={20} color="var(--turquesa)" />,
-    iconoBg: "var(--turquesa-light)"
-  }
-];
-
-const SALONES = [
-  {
-    nombre: "Abejas",
-    nivel: "Casa de niños · Mtra. Sandra",
-    pct: 0.86,
-    num: "19/22",
-    color: "var(--verde)",
-    bg: "var(--amarillo-light)",
-    border: "var(--amarillo)"
-  },
-  {
-    nombre: "Hormigas",
-    nivel: "Casa de niños · Mtra. Lupita",
-    pct: 0.88,
-    num: "21/24",
-    color: "var(--verde)",
-    bg: "var(--verde-light)",
-    border: "var(--verde)"
-  },
-  {
-    nombre: "Halcones",
-    nivel: "Taller 1 · Mtro. Roberto",
-    pct: 0.83,
-    num: "24/29",
-    color: "var(--turquesa)",
-    bg: "var(--turquesa-light)",
-    border: "var(--turquesa)"
-  },
-  {
-    nombre: "Lobos",
-    nivel: "Taller 2 · Mtra. Carmen",
-    pct: 0.85,
-    num: "23/27",
-    color: "var(--rosa)",
-    bg: "var(--rosa-light)",
-    border: "var(--rosa)"
-  }
-];
 
 const ACTIVIDAD: ActividadItem[] = [
   {
@@ -127,7 +61,7 @@ const ACTIVIDAD: ActividadItem[] = [
     hora: "Hace 12 min",
     tipo: "Aviso",
     tipoBg: "var(--turquesa-light)",
-    tipoColor: "var(--turquesa)"
+    tipoColor: "var(--turquesa)",
   },
   {
     inicial: "R",
@@ -141,7 +75,7 @@ const ACTIVIDAD: ActividadItem[] = [
     hora: "Hace 28min",
     tipo: "Confirmación",
     tipoBg: "var(--verde-light)",
-    tipoColor: "var(--verde)"
+    tipoColor: "var(--verde)",
   },
   {
     inicial: "L",
@@ -155,7 +89,7 @@ const ACTIVIDAD: ActividadItem[] = [
     hora: "Hace 1h",
     tipo: "Alerta pago",
     tipoBg: "var(--rojo-light)",
-    tipoColor: "var(--rojo)"
+    tipoColor: "var(--rojo)",
   },
   {
     inicial: "C",
@@ -169,8 +103,8 @@ const ACTIVIDAD: ActividadItem[] = [
     hora: "Hace 2h",
     tipo: "Galería",
     tipoBg: "var(--amarillo-light)",
-    tipoColor: "#B89600"
-  }
+    tipoColor: "#B89600",
+  },
 ];
 
 const ALERTAS: AlertaItem[] = [
@@ -181,7 +115,7 @@ const ALERTAS: AlertaItem[] = [
     desc: "$38,400 pendiente de cobro",
     badge: "Urgente",
     badgeBg: "var(--rojo-light)",
-    badgeColor: "var(--rojo)"
+    badgeColor: "var(--rojo)",
   },
   {
     icono: <MdCampaign size={18} color="#B89600" />,
@@ -190,7 +124,7 @@ const ALERTAS: AlertaItem[] = [
     desc: "Abejas, Halcones y Lobos",
     badge: "Pendiente",
     badgeBg: "var(--amarillo-light)",
-    badgeColor: "#B89600"
+    badgeColor: "#B89600",
   },
   {
     icono: <MdChat size={18} color="var(--turquesa)" />,
@@ -199,44 +133,8 @@ const ALERTAS: AlertaItem[] = [
     desc: "Mtra. Sandra · Mtro. Roberto",
     badge: "Nuevo",
     badgeBg: "var(--turquesa-light)",
-    badgeColor: "var(--turquesa)"
-  }
-];
-
-const PAGOS = [
-  {
-    inicial: "L",
-    bg: "var(--rojo-light)",
-    color: "var(--rojo)",
-    familia: "Familia López",
-    desc: "Mateo · Abejas · 2 meses",
-    monto: "$6,400",
-    status: "Vencido",
-    statusBg: "var(--rojo-light)",
-    statusColor: "var(--rojo)"
+    badgeColor: "var(--turquesa)",
   },
-  {
-    inicial: "T",
-    bg: "var(--rojo-light)",
-    color: "var(--rojo)",
-    familia: "Familia Torres",
-    desc: "Valeria · Abejas",
-    monto: "$3,200",
-    status: "Vencido",
-    statusBg: "var(--rojo-light)",
-    statusColor: "var(--rojo)"
-  },
-  {
-    inicial: "R",
-    bg: "var(--amarillo-light)",
-    color: "#B89600",
-    familia: "Familia Ramírez",
-    desc: "Sofía · Diego · 2 hijos",
-    monto: "$6,400",
-    status: "3 días",
-    statusBg: "var(--amarillo-light)",
-    statusColor: "#B89600"
-  }
 ];
 
 const EVENTOS = [
@@ -246,7 +144,7 @@ const EVENTOS = [
     nombre: "Suspensión de clases",
     salon: "Toda la escuela · día del maestro",
     bg: "var(--turquesa-light)",
-    color: "var(--turquesa)"
+    color: "var(--turquesa)",
   },
   {
     dia: 28,
@@ -254,7 +152,7 @@ const EVENTOS = [
     nombre: "Junta de ambiente",
     salon: "Abejas · 1:15pm",
     bg: "var(--amarillo-light)",
-    color: "#B89600"
+    color: "#B89600",
   },
   {
     dia: 31,
@@ -262,19 +160,107 @@ const EVENTOS = [
     nombre: "Festival de Halloween",
     salon: "Toda la escuela · 10am",
     bg: "var(--rosa-light)",
-    color: "var(--rosa)"
-  }
-];
-
-const RESUMEN = [
-  { lbl: "Alumnos inscritos", val: "102", color: "var(--texto)" },
-  { lbl: "Cobrado este ciclo", val: "$326,400", color: "var(--verde)" },
-  { lbl: "Pendiente de cobro", val: "$38,400", color: "var(--rojo)" },
-  { lbl: "Bitácoras escritas", val: "486", color: "var(--texto)" },
-  { lbl: "Avisos publicados", val: "134", color: "var(--texto)" }
+    color: "var(--rosa)",
+  },
 ];
 
 export default function Dashboard() {
+  const { data: alumnosRes } = useQuery({
+    queryKey: ["alumnos"],
+    queryFn: () => getAlumnos({ include: "group", per_page: 100 }),
+  });
+
+  const { data: gruposRes } = useQuery({
+    queryKey: ["grupos"],
+    queryFn: () => getGrupos({ include: "level", per_page: 100 }),
+  });
+
+  const { data: maestrosRes } = useQuery({
+    queryKey: ["dashboard-maestros"],
+    queryFn: () => getUsuarios({ role: "teacher", per_page: 1 }),
+  });
+
+  const { data: familiasRes } = useQuery({
+    queryKey: ["dashboard-familias"],
+    queryFn: () => getUsuarios({ role: "family", per_page: 1 }),
+  });
+
+  const { data: pagosVencidosRes } = useQuery({
+    queryKey: ["dashboard-pagos-vencidos"],
+    queryFn: () => getColegiaturas({ per_page: 100, include: "student" }),
+  });
+  const pagosVencidos = (pagosVencidosRes?.data ?? [])
+    .filter((p) => p.status !== "paid")
+    .sort((a, b) =>
+      a.status === "overdue" && b.status !== "overdue" ? -1 : 1,
+    );
+  const totalVencidos = (pagosVencidosRes?.data ?? []).filter(
+    (p) => p.status === "overdue",
+  ).length;
+  const montoVencido = (pagosVencidosRes?.data ?? [])
+    .filter((p) => p.status === "overdue")
+    .reduce((sum, p) => sum + Number(p.amount), 0);
+
+  const alumnos = alumnosRes?.data ?? [];
+  const grupos = gruposRes?.data ?? [];
+  const gruposActivos = grupos.filter((g) => g.active);
+
+  const totalAlumnos: number | string = alumnosRes?.meta.total ?? "—";
+  const totalGrupos: number | string = gruposRes ? gruposActivos.length : "—";
+  const totalMaestros: number | string = maestrosRes?.meta.total ?? "—";
+  const totalFamilias: number | string = familiasRes?.meta.total ?? "—";
+
+  const STATS: StatItem[] = [
+    {
+      num: totalAlumnos,
+      lbl: "Alumnos inscritos",
+      delta: "en este ciclo",
+      acento: "var(--verde)",
+      icono: <MdPeople size={20} color="var(--verde)" />,
+      iconoBg: "var(--verde-light)",
+    },
+    {
+      num: totalGrupos,
+      lbl: "Grupos activos",
+      delta: gruposRes ? `${grupos.length} en total` : "en total",
+      acento: "var(--turquesa)",
+      icono: <MdGroups size={20} color="var(--turquesa)" />,
+      iconoBg: "var(--turquesa-light)",
+    },
+    {
+      num: totalMaestros,
+      lbl: "Maestros",
+      delta: "staff docente",
+      acento: "var(--amarillo)",
+      icono: <MdSchool size={20} color="#B89600" />,
+      iconoBg: "var(--amarillo-light)",
+    },
+    {
+      num: totalFamilias,
+      lbl: "Familias",
+      delta: "padres y tutores",
+      acento: "var(--rosa)",
+      icono: <MdPeopleAlt size={20} color="var(--rosa)" />,
+      iconoBg: "var(--rosa-light)",
+    },
+  ];
+
+  const alertaPagos: AlertaItem = {
+    icono: <MdCreditCard size={18} color="var(--rojo)" />,
+    iconoBg: "var(--rojo-light)",
+    titulo:
+      totalVencidos > 0
+        ? `${totalVencidos} pago${totalVencidos !== 1 ? "s" : ""} vencido${totalVencidos !== 1 ? "s" : ""}`
+        : "Sin pagos vencidos",
+    desc:
+      totalVencidos > 0
+        ? `$${montoVencido.toLocaleString("es-MX")} pendiente de cobro`
+        : "Todas las colegiaturas al día",
+    badge: totalVencidos > 0 ? "Urgente" : "OK",
+    badgeBg: totalVencidos > 0 ? "var(--rojo-light)" : "var(--verde-light)",
+    badgeColor: totalVencidos > 0 ? "var(--rojo)" : "var(--verde-s)",
+  };
+
   return (
     <>
       {/* STATS */}
@@ -295,39 +281,7 @@ export default function Dashboard() {
               {s.num}
             </div>
             <div className={styles.statLbl}>{s.lbl}</div>
-            <div
-              className={`${styles.statDelta} ${s.tipo === "up" ? styles.deltaUp : s.tipo === "down" ? styles.deltaDown : styles.deltaNeutral}`}
-            >
-              {s.tipo === "up" && (
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                >
-                  <polyline
-                    points="18 15 12 9 6
-  15"
-                  />
-                </svg>
-              )}
-              {s.tipo === "down" && (
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                >
-                  <polyline
-                    points="6 9 12 15 18
-  9"
-                  />
-                </svg>
-              )}
+            <div className={`${styles.statDelta} ${styles.deltaNeutral}`}>
               {s.delta}
             </div>
           </div>
@@ -337,42 +291,69 @@ export default function Dashboard() {
       {/* MAIN GRID */}
       <div className={styles.mainGrid}>
         <div className={styles.colLeft}>
-          {/* Asistencia */}
+          {/* Grupos y capacidad */}
           <div className={styles.card}>
             <div className={styles.cardHeader}>
               <div>
-                <div className={styles.cardTitulo}>
-                  Asistencia de hoy por salón
+                <div className={styles.cardTitulo}>Grupos y capacidad</div>
+                <div className={styles.cardSub}>
+                  {totalAlumnos !== "—"
+                    ? `${totalAlumnos} alumnos inscritos`
+                    : "Cargando…"}
                 </div>
-                <div className={styles.cardSub}>102 alumnos inscritos</div>
               </div>
-              <span className={styles.cardLink}>Ver detalle →</span>
             </div>
             <div className={styles.cardBody}>
-              {SALONES.map((s) => (
-                <div key={s.nombre} className={styles.salonRow}>
-                  <div
-                    className={styles.salonIcono}
-                    style={{
-                      background: s.bg,
-                      border: `1.5px solid ${s.border}`
-                    }}
-                  >
-                    <AnimalIcon salon={s.nombre} size={22} />
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div className={styles.salonNombre}>{s.nombre}</div>
-                    <div className={styles.salonNivel}>{s.nivel}</div>
-                  </div>
-                  <div className={styles.barraWrap}>
-                    <div
-                      className={styles.barra}
-                      style={{ width: `${s.pct * 100}%`, background: s.color }}
-                    />
-                  </div>
-                  <div className={styles.salonNum}>{s.num}</div>
+              {gruposActivos.length === 0 ? (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: "var(--texto-3)",
+                    fontWeight: 600,
+                  }}
+                >
+                  {gruposRes ? "Sin grupos activos" : "Cargando…"}
                 </div>
-              ))}
+              ) : (
+                gruposActivos.map((g) => {
+                  const kit = GRUPOS.find((k) => k.name === g.icon_path);
+                  const inscritos = alumnos.filter(
+                    (a) => a.group?.id === g.id,
+                  ).length;
+                  const pct = g.capacity > 0 ? inscritos / g.capacity : 0;
+                  return (
+                    <div key={g.id} className={styles.salonRow}>
+                      <div
+                        className={styles.salonIcono}
+                        style={{
+                          background: kit?.light ?? g.color + "22",
+                          border: `1.5px solid ${g.color}`,
+                        }}
+                      >
+                        <AnimalIcon salon={g.icon_path ?? ""} size={22} />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div className={styles.salonNombre}>{g.name}</div>
+                        <div className={styles.salonNivel}>
+                          {g.level?.name ?? "Sin nivel"}
+                        </div>
+                      </div>
+                      <div className={styles.barraWrap}>
+                        <div
+                          className={styles.barra}
+                          style={{
+                            width: `${Math.min(pct * 100, 100)}%`,
+                            background: g.color,
+                          }}
+                        />
+                      </div>
+                      <div className={styles.salonNum}>
+                        {inscritos}/{g.capacity}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -422,7 +403,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className={styles.cardBody}>
-              {ALERTAS.map((a) => (
+              {[alertaPagos, ...ALERTAS.slice(1)].map((a) => (
                 <div key={a.titulo} className={styles.alertaItem}>
                   <div
                     className={styles.alertaIcono}
@@ -455,29 +436,67 @@ export default function Dashboard() {
               <span className={styles.cardLink}>Ver todas →</span>
             </div>
             <div className={styles.cardBody}>
-              {PAGOS.map((p) => (
-                <div key={p.familia} className={styles.pagoItem}>
-                  <div
-                    className={styles.pagoAv}
-                    style={{ background: p.bg, color: p.color }}
-                  >
-                    {p.inicial}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div className={styles.pagoFamilia}>{p.familia}</div>
-                    <div className={styles.pagoDesc}>{p.desc}</div>
-                  </div>
-                  <div>
-                    <div className={styles.pagoMonto}>{p.monto}</div>
-                    <span
-                      className={styles.pagoStatus}
-                      style={{ background: p.statusBg, color: p.statusColor }}
-                    >
-                      {p.status}
-                    </span>
-                  </div>
+              {!pagosVencidosRes ? (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: "var(--texto-3)",
+                    fontWeight: 600,
+                  }}
+                >
+                  Cargando…
                 </div>
-              ))}
+              ) : pagosVencidos.length === 0 ? (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: "var(--texto-3)",
+                    fontWeight: 600,
+                  }}
+                >
+                  Sin colegiaturas vencidas
+                </div>
+              ) : (
+                pagosVencidos.slice(0, 5).map((p) => (
+                  <div key={p.id} className={styles.pagoItem}>
+                    <div
+                      className={styles.pagoAv}
+                      style={{
+                        background: "var(--rojo-light)",
+                        color: "var(--rojo)",
+                      }}
+                    >
+                      {p.student?.name?.charAt(0).toUpperCase() ?? "?"}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <div className={styles.pagoFamilia}>
+                        {p.student
+                          ? `${p.student.name} ${p.student.last_name}`
+                          : "Alumno"}
+                      </div>
+                      <div className={styles.pagoDesc}>{p.period}</div>
+                    </div>
+                    <div>
+                      <div className={styles.pagoMonto}>
+                        ${Number(p.amount).toLocaleString("es-MX")}
+                      </div>
+                      <span
+                        className={styles.pagoStatus}
+                        style={{
+                          background:
+                            p.status === "overdue"
+                              ? "var(--rojo-light)"
+                              : "var(--amarillo-light)",
+                          color:
+                            p.status === "overdue" ? "var(--rojo)" : "#7A6200",
+                        }}
+                      >
+                        {p.status === "overdue" ? "Vencido" : "Pendiente"}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -511,7 +530,7 @@ export default function Dashboard() {
                 fontSize: 11,
                 fontWeight: 700,
                 color: "var(--texto-2)",
-                marginBottom: 6
+                marginBottom: 6,
               }}
             >
               Próximos turnos
@@ -520,14 +539,14 @@ export default function Dashboard() {
               {
                 nombre: "Valeria Torres",
                 fecha: "Mié 23 · Abejas",
-                alerta: false
+                alerta: false,
               },
               {
                 nombre: "Lucas Hernández",
                 fecha: "Jue 24 · Abejas",
-                alerta: false
+                alerta: false,
               },
-              { nombre: "Sin asignar", fecha: "Vie 25 · Abejas", alerta: true }
+              { nombre: "Sin asignar", fecha: "Vie 25 · Abejas", alerta: true },
             ].map((t) => (
               <div
                 key={t.fecha}
@@ -536,13 +555,13 @@ export default function Dashboard() {
                   justifyContent: "space-between",
                   alignItems: "center",
                   fontSize: 11,
-                  marginBottom: 5
+                  marginBottom: 5,
                 }}
               >
                 <span
                   style={{
                     fontWeight: 700,
-                    color: t.alerta ? "var(--rojo)" : "var(--texto)"
+                    color: t.alerta ? "var(--rojo)" : "var(--texto)",
                   }}
                 >
                   {t.nombre}
@@ -594,7 +613,29 @@ export default function Dashboard() {
             </div>
           </div>
           <div className={styles.cardBody}>
-            {RESUMEN.map((r) => (
+            {[
+              {
+                lbl: "Alumnos inscritos",
+                val: String(totalAlumnos),
+                color: "var(--texto)",
+              },
+              {
+                lbl: "Grupos activos",
+                val: String(totalGrupos),
+                color: "var(--texto)",
+              },
+              {
+                lbl: "Cobrado este ciclo",
+                val: "$326,400",
+                color: "var(--verde)",
+              },
+              {
+                lbl: "Pendiente de cobro",
+                val: "$38,400",
+                color: "var(--rojo)",
+              },
+              { lbl: "Avisos publicados", val: "134", color: "var(--texto)" },
+            ].map((r) => (
               <div key={r.lbl} className={styles.resumenRow}>
                 <span className={styles.resumenLbl}>{r.lbl}</span>
                 <span className={styles.resumenVal} style={{ color: r.color }}>
